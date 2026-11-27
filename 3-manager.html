@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>موافقة المدير المباشر</title><link rel="stylesheet" href="common.css"></head><body>
+<div class="wrap">
+<h1>موافقة المدير المباشر</h1><p class="sub" id="co"></p>
+<div class="card hide" id="box"><h2 id="title"></h2><div id="info"></div>
+<div id="act"><label for="note">ملاحظة (اختياري)</label><textarea id="note" maxlength="500"></textarea>
+<div class="row"><button class="ok" id="ok" type="button">موافقة</button><button class="no" id="no" type="button">رفض</button></div></div>
+<p class="msg" id="msg"></p></div>
+<p class="msg err hide" id="bad">اللينك ده مش صحيح أو الطلب مش موجود.</p>
+</div>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);const E=ER;$('co').textContent=E.company;
+const m=new URLSearchParams(location.search).get('m')||'';
+async function rpc(fn,args){const r=await fetch(E.url+'/rest/v1/rpc/'+fn,{method:'POST',headers:{'apikey':E.key,'Content-Type':'application/json'},body:JSON.stringify(args)});if(!r.ok)throw new Error('http '+r.status);return r.json();}
+function line(label,val){if(val===null||val===undefined||val==='')return;const d=document.createElement('div');d.className='kv';const s=document.createElement('strong');s.textContent=label+': ';d.appendChild(s);d.appendChild(document.createTextNode(val));$('info').appendChild(d);}
+async function load(){
+  let rows=[];try{rows=await rpc('manager_view',{p_mgr:m});}catch(e){}
+  if(!rows.length){$('bad').classList.remove('hide');return;}
+  const r=rows[0];$('box').classList.remove('hide');$('info').innerHTML='';
+  $('title').textContent=(E.kinds[r.kind]||r.kind)+' - '+r.emp_name;
+  line('الكود الوظيفي',r.emp_code);
+  if(r.kind==='leave'){line('من',r.from_date);line('إلى',r.to_date);}
+  if(r.kind==='permission')line('اليوم',r.from_date);
+  if(r.kind==='advance')line('المبلغ',r.amount+' جنيه');
+  line('التفاصيل',r.details);
+  line('تاريخ الطلب',new Date(r.created_at).toLocaleString('ar-EG'));
+  if(r.manager_status!=='pending'){
+    $('act').classList.add('hide');
+    $('msg').className='msg '+(r.manager_status==='approved'?'good':'err');
+    $('msg').textContent=r.manager_status==='approved'?'وافقت على الطلب. راح للموارد البشرية.':'رفضت الطلب.';
+    if(r.manager_note)line('ملاحظتك',r.manager_note);
+  }
+}
+async function decide(s){
+  $('ok').disabled=$('no').disabled=true;
+  try{const ok=await rpc('manager_decide',{p_mgr:m,p_status:s,p_note:$('note').value});
+    if(!ok){$('msg').className='msg err';$('msg').textContent='مش قادر أسجل القرار. يمكن اتسجل قبل كده.';}
+  }catch(e){$('msg').className='msg err';$('msg').textContent='حصلت مشكلة. جرب تاني.';$('ok').disabled=$('no').disabled=false;return;}
+  load();
+}
+$('ok').onclick=()=>decide('approved');$('no').onclick=()=>decide('rejected');
+load();
+</script></body></html>

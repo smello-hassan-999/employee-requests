@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>إدارة الطلبات</title><link rel="stylesheet" href="common.css"></head><body>
+<div class="wrap">
+<h1>إدارة الطلبات</h1><p class="sub">للموارد البشرية فقط</p>
+
+<div class="card" id="loginCard">
+<h2>تسجيل الدخول</h2>
+<label for="em">الإيميل</label><input id="em" type="email" dir="ltr" style="text-align:left" autocomplete="username">
+<label for="pw">كلمة السر</label><input id="pw" type="password" dir="ltr" style="text-align:left" autocomplete="current-password">
+<div class="row"><button id="login" type="button">دخول</button></div>
+<p class="msg" id="loginMsg"></p>
+</div>
+
+<div id="app" class="hide">
+<div class="tabs" id="tabs"></div>
+<div class="row" style="margin:0 0 14px"><button class="sec" id="refresh" type="button">تحديث</button><button class="sec" id="logout" type="button">خروج</button></div>
+<div id="list"></div>
+<p class="msg" id="listMsg"></p>
+</div>
+</div>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);const E=ER;
+let token=null,filter='ready',rows=[];
+const isMgr=r=>r.status==='pending'&&r.manager_status==='pending';
+const isReady=r=>r.status==='pending'&&r.manager_status==='approved';
+function hdr(){return {'apikey':E.key,'Authorization':'Bearer '+token,'Content-Type':'application/json'};}
+function save(t){token=t;try{sessionStorage.setItem('er_t',t||'')}catch(e){}}
+async function login(){
+  const m=$('loginMsg');m.className='msg';m.textContent='جاري الدخول...';
+  try{
+    const r=await fetch(E.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{'apikey':E.key,'Content-Type':'application/json'},body:JSON.stringify({email:$('em').value.trim(),password:$('pw').value})});
+    if(!r.ok){m.className='msg err';m.textContent='الإيميل أو كلمة السر غلط.';return;}
+    const j=await r.json();save(j.access_token);$('pw').value='';m.textContent='';show();
+  }catch(e){m.className='msg err';m.textContent='حصلت مشكلة في الاتصال.';}
+}
+function logout(){save(null);$('app').classList.add('hide');$('loginCard').classList.remove('hide');}
+async function load(){
+  const m=$('listMsg');m.className='msg';m.textContent='';
+  const r=await fetch(E.url+'/rest/v1/requests?select=*&order=created_at.desc&limit=500',{headers:hdr()});
+  if(r.status===401||r.status===403){logout();$('loginMsg').className='msg err';$('loginMsg').textContent='انتهت الجلسة. ادخل تاني.';return;}
+  if(!r.ok){m.className='msg err';m.textContent='مش قادر أحمّل الطلبات.';return;}
+  rows=await r.json();render();
+}
+function show(){$('loginCard').classList.add('hide');$('app').classList.remove('hide');load();}
+function pick(s,r){return s==='ready'?isReady(r):s==='mgr'?isMgr(r):r.status===s;}
+function tabs(){
+  const t=$('tabs');t.innerHTML='';
+  [['ready','جاهز لقرارك'],['mgr','عند المدير'],['approved','تمت الموافقة'],['rejected','مرفوض']].forEach(([s,lab])=>{
+    const n=rows.filter(r=>pick(s,r)).length;
+    const b=document.createElement('button');b.type='button';b.className='sec'+(filter===s?' on':'');
+    b.textContent=lab+' ('+n+')';b.onclick=()=>{filter=s;render();};t.appendChild(b);
+  });
+}
+function line(parent,label,val){if(val===null||val===undefined||val==='')return;const d=document.createElement('div');d.className='kv';const s=document.createElement('strong');s.textContent=label+': ';d.appendChild(s);d.appendChild(document.createTextNode(val));parent.appendChild(d);}
+async function decide(r,status,note){
+  const body={status:status,hr_note:note||null,decided_at:new Date().toISOString()};
+  const res=await fetch(E.url+'/rest/v1/requests?id=eq.'+r.id,{method:'PATCH',headers:Object.assign({'Prefer':'return=minimal'},hdr()),body:JSON.stringify(body)});
+  if(!res.ok){$('listMsg').className='msg err';$('listMsg').textContent='فشل الحفظ.';return;}
+  load();
+}
+function render(){
+  tabs();const list=$('list');list.innerHTML='';
+  const items=rows.filter(r=>pick(filter,r));
+  if(!items.length){const p=document.createElement('p');p.className='sub';p.textContent='مفيش طلبات هنا.';list.appendChild(p);return;}
+  items.forEach(r=>{
+    const c=document.createElement('div');c.className='card';
+    const h=document.createElement('h2');h.textContent=(E.kinds[r.kind]||r.kind)+' - '+r.emp_name;c.appendChild(h);
+    line(c,'الكود الوظيفي',r.emp_code);
+    if(r.kind==='leave'){line(c,'من',r.from_date);line(c,'إلى',r.to_date);}
+    if(r.kind==='permission')line(c,'اليوم',r.from_date);
+    if(r.kind==='advance')line(c,'المبلغ',r.amount+' جنيه');
+    line(c,'التفاصيل',r.details);
+    line(c,'رقم المتابعة',r.tracking_code);
+    line(c,'المدير المباشر',(r.manager_name||'-')+' - '+({pending:'لسه ما ردش',approved:'وافق',rejected:'رفض'}[r.manager_status]||''));
+    line(c,'ملاحظة المدير',r.manager_note);
+    line(c,'تاريخ الطلب',new Date(r.created_at).toLocaleString('ar-EG'));
+    if(r.status!=='pending')line(c,'ملاحظتك',r.hr_note);
+    if(isMgr(r)){const p=document.createElement('p');p.className='sub';p.textContent='في انتظار موافقة المدير المباشر. مش هتقدر تقرر قبلها.';c.appendChild(p);}
+    else if(r.status==='pending'){
+      const lab=document.createElement('label');lab.textContent='ملاحظة للموظف (اختياري)';const ta=document.createElement('textarea');ta.maxLength=500;
+      c.appendChild(lab);c.appendChild(ta);
+      const row=document.createElement('div');row.className='row';
+      const ok=document.createElement('button');ok.type='button';ok.className='ok';ok.textContent='موافقة';ok.onclick=()=>{ok.disabled=true;decide(r,'approved',ta.value.trim());};
+      const no=document.createElement('button');no.type='button';no.className='no';no.textContent='رفض';no.onclick=()=>{no.disabled=true;decide(r,'rejected',ta.value.trim());};
+      row.appendChild(ok);row.appendChild(no);c.appendChild(row);
+    } else {
+      const row=document.createElement('div');row.className='row';
+      const b=document.createElement('button');b.type='button';b.className='sec';b.textContent='رجّعه قيد الانتظار';b.onclick=()=>{b.disabled=true;decide(r,'pending','');};
+      row.appendChild(b);c.appendChild(row);
+    }
+    list.appendChild(c);
+  });
+}
+$('login').onclick=login;$('refresh').onclick=load;$('logout').onclick=logout;
+$('pw').addEventListener('keydown',e=>{if(e.key==='Enter')login();});
+try{const t=sessionStorage.getItem('er_t');if(t){token=t;show();}}catch(e){}
+</script></body></html>
+
