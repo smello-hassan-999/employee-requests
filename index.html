@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>طلبات الموظفين</title><link rel="stylesheet" href="common.css"></head><body>
+<div class="wrap">
+<h1>طلبات الموظفين</h1><p class="sub" id="co"></p>
+
+<div class="card" id="formCard">
+<h2>طلب جديد</h2>
+<label for="name">الاسم</label><input id="name" autocomplete="name" maxlength="80">
+<label for="code">الكود الوظيفي (اختياري)</label><input id="code" maxlength="40">
+<label for="kind">نوع الطلب</label>
+<select id="kind"><option value="leave">إجازة</option><option value="advance">سلفة</option><option value="permission">إذن</option><option value="letter">شهادة / خطاب</option><option value="other">طلب آخر</option></select>
+<div id="f-dates"><label for="from">من تاريخ</label><input id="from" type="date"><label for="to">إلى تاريخ</label><input id="to" type="date"></div>
+<div id="f-amount" class="hide"><label for="amount">المبلغ بالجنيه</label><input id="amount" type="number" inputmode="numeric" min="1"></div>
+<label for="details" id="dlabel">تفاصيل أو سبب (اختياري)</label><textarea id="details" maxlength="1000"></textarea>
+<div class="row"><button id="send" type="button">إرسال الطلب</button></div>
+<p class="msg" id="sendMsg"></p>
+</div>
+
+<div class="card hide" id="doneCard">
+<h2>تم إرسال طلبك</h2>
+<p>احتفظ برقم المتابعة ده. هتشوف بيه حالة الطلب.</p>
+<div class="code" id="doneCode"></div>
+<div class="row"><button class="sec" id="again" type="button">طلب جديد</button></div>
+</div>
+
+<div class="card">
+<h2>متابعة طلب</h2>
+<label for="track">رقم المتابعة</label><input id="track" dir="ltr" style="text-align:left" maxlength="20" autocapitalize="characters">
+<div class="row"><button class="sec" id="check" type="button">اعرف الحالة</button></div>
+<div id="result" class="msg"></div>
+</div>
+</div>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const E=ER;
+$('co').textContent=E.company;
+async function rpc(fn,args){
+  const r=await fetch(E.url+'/rest/v1/rpc/'+fn,{method:'POST',headers:{'apikey':E.key,'Content-Type':'application/json'},body:JSON.stringify(args)});
+  if(!r.ok) throw new Error('http '+r.status);
+  return r.json();
+}
+function sync(){
+  const k=$('kind').value;
+  $('f-dates').classList.toggle('hide',k!=='leave'&&k!=='permission');
+  $('f-amount').classList.toggle('hide',k!=='advance');
+  $('dlabel').textContent=(k==='other'||k==='letter')?'التفاصيل':'تفاصيل أو سبب (اختياري)';
+}
+$('kind').addEventListener('change',sync);sync();
+$('send').addEventListener('click',async()=>{
+  const m=$('sendMsg');m.className='msg';m.textContent='';
+  const k=$('kind').value, name=$('name').value.trim();
+  if(name.length<2){m.className='msg err';m.textContent='اكتب اسمك.';return;}
+  if(k==='leave'&&(!$('from').value||!$('to').value)){m.className='msg err';m.textContent='حدد تاريخ البداية والنهاية.';return;}
+  if(k==='leave'&&$('to').value<$('from').value){m.className='msg err';m.textContent='تاريخ النهاية قبل البداية.';return;}
+  if(k==='permission'&&!$('from').value){m.className='msg err';m.textContent='حدد اليوم.';return;}
+  if(k==='advance'&&!($('amount').value>0)){m.className='msg err';m.textContent='اكتب المبلغ.';return;}
+  if((k==='other'||k==='letter')&&!$('details').value.trim()){m.className='msg err';m.textContent='اكتب التفاصيل.';return;}
+  $('send').disabled=true;m.textContent='جاري الإرسال...';
+  try{
+    const code=await rpc('submit_request',{p_name:name,p_code:$('code').value,p_kind:k,
+      p_from:(k==='leave'||k==='permission')?($('from').value||null):null,
+      p_to:k==='leave'?($('to').value||null):null,
+      p_amount:k==='advance'?Number($('amount').value):null,p_details:$('details').value});
+    $('doneCode').textContent=code;$('formCard').classList.add('hide');$('doneCard').classList.remove('hide');
+    $('track').value=code;m.textContent='';
+  }catch(e){m.className='msg err';m.textContent='حصلت مشكلة في الإرسال. جرب تاني بعد شوية.';}
+  $('send').disabled=false;
+});
+$('again').addEventListener('click',()=>{['code','from','to','amount','details'].forEach(i=>$(i).value='');$('doneCard').classList.add('hide');$('formCard').classList.remove('hide');});
+$('check').addEventListener('click',async()=>{
+  const out=$('result');out.className='msg';out.textContent='';
+  const c=$('track').value.trim();if(!c){out.className='msg err';out.textContent='اكتب رقم المتابعة.';return;}
+  try{
+    const rows=await rpc('check_request',{p_code:c});
+    if(!rows.length){out.className='msg err';out.textContent='مفيش طلب بالرقم ده. اتأكد من الرقم.';return;}
+    const r=rows[0];
+    const d=new Date(r.created_at).toLocaleDateString('ar-EG');
+    out.innerHTML='';
+    const b=document.createElement('span');b.className='badge b-'+r.status;b.textContent=E.statuses[r.status];
+    const l=document.createElement('div');l.className='kv';l.textContent=(E.kinds[r.kind]||r.kind)+' - '+d+' - ';l.appendChild(b);
+    out.appendChild(l);
+    if(r.hr_note){const n=document.createElement('div');n.className='kv';n.textContent='ملاحظة الموارد البشرية: '+r.hr_note;out.appendChild(n);}
+  }catch(e){out.className='msg err';out.textContent='حصلت مشكلة. جرب تاني.';}
+});
+</script></body></html>
